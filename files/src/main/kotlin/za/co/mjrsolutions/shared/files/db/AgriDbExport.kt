@@ -28,7 +28,10 @@ object AgriDbExport {
     const val EXPORT_DIR = "db_export"
     /** The data an import replaced, zipped before the import. Kept for good, and sent. */
     const val BACKUP_DIR = "db_backup"
-    /** hael's automatic backups before Receive Order and a send, until 2026-11-09; still sent. */
+    /**
+     * Automatic backups taken before reports on the tablet are deleted or updated ([autoBackup]).
+     * Also holds hael's backups before every Receive Order and send from before 2026-11-09.
+     */
     const val AUTO_BACKUP_DIR = "db_auto_backup"
     /** Marks a zip that has been sent. */
     const val UPLOADED_SUFFIX = ".uploaded"
@@ -37,6 +40,8 @@ object AgriDbExport {
     private const val COLLECTION = "db_exports"
     private const val EXPORT_PREFIX = "agrihost_db_"
     private const val IMPORT_BACKUP_PREFIX = "agrihost_db_backup_"
+    /** Uploaded automatic backups kept on the tablet; older ones are in Storage. */
+    private const val KEEP_UPLOADED_AUTO_BACKUPS = 5
 
     /** Told, on the main thread, how one zip's upload ended. */
     interface Listener {
@@ -59,12 +64,28 @@ object AgriDbExport {
     fun exportBackup(context: Context, spec: DbExportSpec, user: ExportUser?): File =
         DbZipper.export(context, spec, user, clientId(), BACKUP_DIR, IMPORT_BACKUP_PREFIX, replacePrevious = false)
 
+    /**
+     * Backup taken before data on the tablet is deleted or replaced, as
+     * [AUTO_BACKUP_DIR]/agrihost_db_{trigger}_..., sent by [uploadPending]. Returns null when the
+     * database is the same as at the newest automatic backup. Uploaded backups beyond the newest
+     * few are removed; one not sent yet never is. Blocking file IO - call off the main thread.
+     */
+    @JvmStatic
+    @Throws(IOException::class)
+    fun autoBackup(context: Context, spec: DbExportSpec, user: ExportUser?, trigger: String): File? {
+        val zip = DbZipper.exportIfChanged(context, spec, user, clientId(), AUTO_BACKUP_DIR,
+            EXPORT_PREFIX + trigger + "_")
+        pruneUploaded(File(context.filesDir, AUTO_BACKUP_DIR))
+        return zip
+    }
+
     /** What a zip is, from its name: the kind the console shows. */
     @JvmStatic
     fun kindOf(zipName: String): String = when {
         zipName.startsWith(IMPORT_BACKUP_PREFIX) -> "pre_import_backup"
         zipName.startsWith(EXPORT_PREFIX + "receive_") -> "pre_receive_order_backup"
         zipName.startsWith(EXPORT_PREFIX + "send_") -> "pre_send_backup"
+        zipName.startsWith(EXPORT_PREFIX + "delete_") -> "pre_delete_backup"
         else -> "export"
     }
 
@@ -151,6 +172,18 @@ object AgriDbExport {
             File(zip.path + UPLOADED_SUFFIX).createNewFile()
         } catch (e: IOException) {
             Report.exception(e)
+        }
+    }
+
+    /** Removes uploaded automatic backups beyond the newest few (they are in Storage). */
+    private fun pruneUploaded(dir: File) {
+        val uploaded = dir.listFiles { d, name -> name.endsWith(".zip") && File(d, name + UPLOADED_SUFFIX).exists() }
+            ?: return
+        uploaded.sortedByDescending { it.lastModified() }.drop(KEEP_UPLOADED_AUTO_BACKUPS).forEach { zip ->
+            if (zip.delete()) {
+                File(zip.path + UPLOADED_SUFFIX).delete()
+                File(zip.path + DbZipper.FINGERPRINT_SUFFIX).delete()
+            }
         }
     }
 

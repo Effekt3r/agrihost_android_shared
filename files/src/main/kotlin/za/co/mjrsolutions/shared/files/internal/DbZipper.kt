@@ -10,6 +10,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -26,53 +27,108 @@ internal object DbZipper {
 
     const val INFO_ENTRY = "export_info.txt"
     const val PART_SUFFIX = ".part"
+    /** Beside an automatic backup: the fingerprint of the data it holds. */
+    const val FINGERPRINT_SUFFIX = ".sha256"
 
     /** Two exports at once would share a folder's temporary copy of the database. */
     private val LOCK = Any()
 
     fun export(context: Context, spec: DbExportSpec, user: ExportUser?, clientId: String, dirName: String,
-               prefix: String, replacePrevious: Boolean): File = synchronized(LOCK) {
-        val dir = File(context.filesDir, dirName)
-        if (replacePrevious) deleteRecursively(dir)
-        if (!dir.mkdirs() && !dir.isDirectory) throw IOException("Could not create $dir")
-        // Exports run one at a time, so a .part here is from one that died part way.
-        dir.listFiles { _, name -> name.endsWith(PART_SUFFIX) }?.forEach { it.delete() }
+               prefix: String, replacePrevious: Boolean): File =
+        build(context, spec, user, clientId, dirName, prefix, replacePrevious, skipIfUnchanged = false)
+            ?: throw IOException("Export produced no zip")
 
-        val now = Date()
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(now)
-        val dbCopy = File(dir, spec.dbEntryName)
-        val walCopy = File(dbCopy.path + "-wal")
-        val base = prefix + clientId + "_" + fileNameTag(user) + "_" + stamp
-        var zip = File(dir, "$base.zip")
-        var n = 2
-        while (zip.exists()) zip = File(dir, base + "_" + n++ + ".zip") // a kept backup is never overwritten
-        val part = File(zip.path + PART_SUFFIX)
-        try {
-            copyLiveDatabase(spec.database(), dbCopy, walCopy)
-            consolidate(dbCopy)
-            scrub(dbCopy, spec.scrubSql)
-            val extras = spec.extraEntries()
-            ZipOutputStream(FileOutputStream(part)).use { out ->
-                addFile(out, dbCopy)
-                // Consolidating failed: SQLite replays this log when it sits beside the .db.
-                if (walCopy.exists()) addFile(out, walCopy)
-                addText(out, INFO_ENTRY, spec.infoText(now, user))
-                extras.forEach { (name, text) -> addText(out, name, text) }
+    /**
+     * Like [export], but returns null without writing a zip when the database is the same as when
+     * the newest zip in [dirName] was taken, so repeated backups add nothing. Never replaces.
+     */
+    fun exportIfChanged(context: Context, spec: DbExportSpec, user: ExportUser?, clientId: String,
+                        dirName: String, prefix: String): File? =
+        build(context, spec, user, clientId, dirName, prefix, replacePrevious = false, skipIfUnchanged = true)
+
+    private fun build(context: Context, spec: DbExportSpec, user: ExportUser?, clientId: String, dirName: String,
+                      prefix: String, replacePrevious: Boolean, skipIfUnchanged: Boolean): File? {
+        synchronized(LOCK) {
+            val dir = File(context.filesDir, dirName)
+            if (replacePrevious) deleteRecursively(dir)
+            if (!dir.mkdirs() && !dir.isDirectory) throw IOException("Could not create $dir")
+            // Exports run one at a time, so a .part here is from one that died part way.
+            dir.listFiles { _, name -> name.endsWith(PART_SUFFIX) }?.forEach { it.delete() }
+
+            val now = Date()
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(now)
+            val dbCopy = File(dir, spec.dbEntryName)
+            val walCopy = File(dbCopy.path + "-wal")
+            val base = prefix + clientId + "_" + fileNameTag(user) + "_" + stamp
+            var zip = File(dir, "$base.zip")
+            var n = 2
+            while (zip.exists()) zip = File(dir, base + "_" + n++ + ".zip") // a kept backup is never overwritten
+            val part = File(zip.path + PART_SUFFIX)
+            try {
+                copyLiveDatabase(spec.database(), dbCopy, walCopy)
+                consolidate(dbCopy)
+                scrub(dbCopy, spec.scrubSql)
+                val extras = spec.extraEntries()
+                val fingerprint = if (skipIfUnchanged) fingerprintOf(dbCopy, walCopy, extras) else null
+                if (fingerprint != null && fingerprint == newestFingerprint(dir)) return null
+                ZipOutputStream(FileOutputStream(part)).use { out ->
+                    addFile(out, dbCopy)
+                    // Consolidating failed: SQLite replays this log when it sits beside the .db.
+                    if (walCopy.exists()) addFile(out, walCopy)
+                    addText(out, INFO_ENTRY, spec.infoText(now, user))
+                    extras.forEach { (name, text) -> addText(out, name, text) }
+                }
+                if (!part.renameTo(zip)) throw IOException("Could not finish $zip")
+                if (fingerprint != null) {
+                    try {
+                        File(zip.path + FINGERPRINT_SUFFIX).writeText(fingerprint)
+                    } catch (e: IOException) {
+                        Report.exception(e) // only costs a duplicate backup next time
+                    }
+                }
+                return zip
+            } catch (e: IOException) {
+                part.delete(); zip.delete()
+                throw e
+            } catch (e: RuntimeException) {
+                part.delete(); zip.delete()
+                throw e
+            } finally {
+                dbCopy.delete()
+                walCopy.delete()
+                File(dbCopy.path + "-shm").delete()
+                File(dbCopy.path + "-journal").delete()
             }
-            if (!part.renameTo(zip)) throw IOException("Could not finish $zip")
-            return zip
-        } catch (e: IOException) {
-            part.delete(); zip.delete()
-            throw e
-        } catch (e: RuntimeException) {
-            part.delete(); zip.delete()
-            throw e
-        } finally {
-            dbCopy.delete()
-            walCopy.delete()
-            File(dbCopy.path + "-shm").delete()
-            File(dbCopy.path + "-journal").delete()
         }
+    }
+
+    /** SHA-256 of the consolidated copy, its log (only there if consolidating failed) and the extras. */
+    private fun fingerprintOf(dbCopy: File, walCopy: File, extras: Map<String, String>): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        for (file in listOf(dbCopy, walCopy)) {
+            if (!file.exists()) continue
+            FileInputStream(file).use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read == -1) break
+                    digest.update(buffer, 0, read)
+                }
+            }
+        }
+        extras.toSortedMap().forEach { (name, text) ->
+            digest.update(name.toByteArray(Charsets.UTF_8))
+            digest.update(text.toByteArray(Charsets.UTF_8))
+        }
+        return digest.digest().joinToString("") { String.format(Locale.US, "%02x", it) }
+    }
+
+    /** The fingerprint stored beside the newest zip in [dir], or null when there is none. */
+    private fun newestFingerprint(dir: File): String? {
+        val newest = dir.listFiles { _, name -> name.endsWith(".zip") }?.maxByOrNull { it.lastModified() }
+            ?: return null
+        val stored = File(newest.path + FINGERPRINT_SUFFIX)
+        return if (stored.exists()) runCatching { stored.readText().trim() }.getOrNull() else null
     }
 
     /**
