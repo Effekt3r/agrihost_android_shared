@@ -144,8 +144,13 @@ internal class BackupPass(
             Log.i(TAG, "skipped for now, could not be read: $key ($sizeOnDevice bytes)")
             return Result.SKIPPED
         }
-        val path = StoragePaths.photoPath(photoRoot, config.clientId, p.reportNumber, p.landName, p.landId,
-            p.testIndex, p.slot, taken.ms, number)
+        val path = if (p.landPhoto != null) {
+            StoragePaths.landPhotoPath(photoRoot, config.clientId, p.reportNumber, p.landName, p.landId,
+                p.landPhoto, p.slot, taken.ms, number)
+        } else {
+            StoragePaths.photoPath(photoRoot, config.clientId, p.reportNumber, p.landName, p.landId,
+                p.testIndex, p.slot, taken.ms, number)
+        }
         val metadata = linkedMapOf(
             "reportNumber" to nz(p.reportNumber),
             "reportServerId" to nz(p.reportServerId),
@@ -206,8 +211,13 @@ internal class BackupPass(
             val entry = PhotoLogEntry()
             val metadata = LinkedHashMap<String, String>()
             if (placement != null) {
-                path = StoragePaths.photoPath(photoRoot, config.clientId, placement.reportNumber, placement.landName,
-                    placement.landId, placement.testIndex, placement.slot, taken.ms, info.id)
+                path = if (placement.landPhoto != null) {
+                    StoragePaths.landPhotoPath(photoRoot, config.clientId, placement.reportNumber, placement.landName,
+                        placement.landId, placement.landPhoto, placement.slot, taken.ms, info.id)
+                } else {
+                    StoragePaths.photoPath(photoRoot, config.clientId, placement.reportNumber, placement.landName,
+                        placement.landId, placement.testIndex, placement.slot, taken.ms, info.id)
+                }
                 lines = PhotoEncoder.overlayLines(placement.reportServerId, placement.clientName, placement.farmName,
                     placement.landName, placement.testIndex, gps)
                 metadata["reportNumber"] = nz(placement.reportNumber)

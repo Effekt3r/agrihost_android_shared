@@ -15,6 +15,7 @@ import za.co.mjrsolutions.shared.files.photos.PhotoCaptureLog
 import za.co.mjrsolutions.shared.files.photos.PhotoPlacement
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
@@ -35,6 +36,13 @@ class BackupPassTest {
     private fun linked(id: Long, report: String = "7721", sent: Boolean = false, slot: Int = 1) = LinkedPhoto().apply {
         uri = "content://media/external/images/media/$id"; this.slot = slot; sentToServer = sent
         reportNumber = report; reportServerId = "s$report"; landName = "Land A"; landId = "30135"; testIndex = "1"
+    }
+
+    /** A photo the land itself links to (hael's closing and peril photos), with the lines the app gives it. */
+    private fun landPhoto(id: Long, folder: String, slot: Int = 1) = LinkedPhoto().apply {
+        uri = "content://media/external/images/media/$id"; this.slot = slot; landPhoto = folder
+        reportNumber = "4917"; reportServerId = "6246"; landName = "SP 1 uitval suid"; landId = "167286"
+        overlayLines = arrayOf("Verslag: 6246", "Land: SP 1 uitval suid", "GPS: -26.0199567,28.4119517")
     }
 
     private fun config(source: PhotoSource?) = FilesConfig(
@@ -121,6 +129,43 @@ class BackupPassTest {
         assertEquals("hael_photos/AGRIHOST_TEST/_unlinked/janb/20261112-101500_21.jpg", uploader.calls.single().path)
         assertEquals("_unlinked", recorded.photos.single().reportNumber)
         assertEquals("true", uploader.calls.single().metadata["unlinked"])
+    }
+
+    @Test
+    fun `landPhotoFiledUnderItsLand - a closing photo goes to its land's folder with the app's lines`() {
+        val gallery = FakeGallery(mapOf(5L to galleryRow(5, ours)), own = listOf(galleryRow(5, ours)))
+        pass({ listOf(landPhoto(5, "closing", slot = 2)) }, gallery).run(true, null)
+        assertEquals(
+            StoragePaths.landPhotoPath("hael_photos", "AGRIHOST_TEST", "4917", "SP 1 uitval suid", "167286",
+                "closing", 2, 1_794_471_300_000L, 5),
+            uploader.calls.single().path
+        )
+        assertEquals(listOf("Verslag: 6246", "Land: SP 1 uitval suid", "GPS: -26.0199567,28.4119517"),
+            recorded.overlays.single())
+        val entry = recorded.photos.single()
+        assertEquals("4917", entry.reportNumber)
+        assertEquals("167286", entry.landId)
+        assertEquals(2, entry.slot)
+        assertNull(entry.testIndex)
+    }
+
+    @Test
+    fun `unlinkedLandPhotoUsesPlacement - a closing photo of a land gone from the tablet keeps the land's details`() {
+        val uri = "content://media/external/images/media/23"
+        PhotoCaptureLog.record(app, uri, 1_794_471_300_000L, "-26.0199567,28.4119517", PhotoPlacement().apply {
+            reportNumber = "4917"; reportServerId = "6246"; clientName = "Gemoedsrus"; farmName = "Bapsfontein"
+            landName = "SP 1 uitval suid"; landId = "167286"; landPhoto = "closing"; slot = 2
+        })
+        pass({ emptyList() }, FakeGallery(own = listOf(galleryRow(23, ours)))).run(true, null)
+        assertEquals(
+            StoragePaths.landPhotoPath("hael_photos", "AGRIHOST_TEST", "4917", "SP 1 uitval suid", "167286",
+                "closing", 2, 1_794_471_300_000L, 23),
+            uploader.calls.single().path
+        )
+        assertEquals(listOf("Verslag: 6246", "Kliënt: Gemoedsrus", "Plaas naam: Bapsfontein", "Land: SP 1 uitval suid",
+            "GPS: -26.0199567,28.4119517"), recorded.overlays.single().filterNotNull())
+        assertEquals("4917", recorded.photos.single().reportNumber)
+        assertNull(uploader.calls.single().metadata["unlinked"])
     }
 
     @Test

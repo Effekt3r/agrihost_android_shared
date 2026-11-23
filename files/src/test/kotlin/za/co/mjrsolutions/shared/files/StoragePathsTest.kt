@@ -19,6 +19,15 @@ class StoragePathsTest {
     }
 
     @Test
+    fun `landPhotoPath - a land's own photos go in a folder under the land, not under a test`() {
+        assertEquals("hael_photos/GEMOEDSRUS/4917/SP_1_uitval_suid_167286/closing/photo1_20261105-101230_1000004449.jpg",
+            StoragePaths.landPhotoPath("hael_photos", "GEMOEDSRUS", "4917", "SP 1 uitval suid", "167286", "closing",
+                1, taken, 1000004449L))
+        assertEquals("hael_photos/GEMOEDSRUS/4917/K2_154594/peril/photo2_20261105-101230_9.jpg",
+            StoragePaths.landPhotoPath("hael_photos", "GEMOEDSRUS", "4917", "K2", "154594", "peril", 2, taken, 9))
+    }
+
+    @Test
     fun `rootsPerApp - hael keeps hael_photos, the others get their own`() {
         assertEquals("hael_photos", StoragePaths.photoRoot("hael"))
         assertEquals("mr_photos", StoragePaths.photoRoot("mr"))

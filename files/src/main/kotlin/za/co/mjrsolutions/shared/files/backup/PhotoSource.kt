@@ -28,6 +28,11 @@ class LinkedPhoto {
     @JvmField var crop: String? = null
     @JvmField var testIndex: String? = null
     @JvmField var testGps: String? = null
+    /**
+     * A photo the land itself links to rather than a test (hael's closing and peril photos): the folder
+     * under the land it is filed in, e.g. "closing". Null for a test's photo.
+     */
+    @JvmField var landPhoto: String? = null
     /** Text stamped on the copy (null = hael's overlay from the fields above; empty = none). */
     @JvmField var overlayLines: Array<String?>? = null
 }

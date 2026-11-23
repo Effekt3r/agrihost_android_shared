@@ -35,12 +35,14 @@ internal class FakeGallery(private val rows: Map<Long, MediaInfo> = emptyMap(), 
 internal class Recorded {
     val photos = mutableListOf<PhotoLogEntry>()
     val pdfs = mutableListOf<PdfLogEntry>()
+    /** The lines stamped on each photo copy, in upload order. */
+    val overlays = mutableListOf<List<String?>>()
 }
 
 internal fun fakeDeps(uploader: Uploader, network: Network, gallery: Gallery, recorded: Recorded, sdkInt: Int = 33) =
     BackupDeps(
         uploader = uploader, network = network, gallery = gallery,
-        encoder = { _, _ -> ByteArray(10) },
+        encoder = { _, lines -> recorded.overlays.add(lines.toList()); ByteArray(10) },
         logPhoto = { recorded.photos.add(it) }, logPdf = { recorded.pdfs.add(it) },
         clock = { 1_794_471_300_000L }, sdkInt = sdkInt
     )

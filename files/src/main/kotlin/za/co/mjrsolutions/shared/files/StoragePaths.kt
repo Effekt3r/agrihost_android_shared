@@ -30,6 +30,14 @@ object StoragePaths {
             segment(landName) + "_" + segment(landId) + "/test_" + segment(testIndex) + "/photo" + slot +
             "_" + stamp(takenAtMs) + "_" + mediaId + ".jpg"
 
+    /** {root}/{client}/{report}/{land}_{landId}/{folder}/photo{slot}_{taken}_{mediaId}.jpg - a photo the land links to. */
+    @JvmStatic
+    fun landPhotoPath(root: String, clientId: String, reportNumber: String?, landName: String?, landId: String?,
+                      folder: String?, slot: Int, takenAtMs: Long, mediaId: Long): String =
+        root + "/" + segment(clientId) + "/" + segment(reportNumber) + "/" +
+            segment(landName) + "_" + segment(landId) + "/" + segment(folder) + "/photo" + slot +
+            "_" + stamp(takenAtMs) + "_" + mediaId + ".jpg"
+
     /** {root}/{client}/_unlinked/{username}/{taken}_{mediaId}.jpg - a photo no test points at. */
     @JvmStatic
     fun unlinkedPhotoPath(root: String, clientId: String, username: String?, takenAtMs: Long, mediaId: Long): String =

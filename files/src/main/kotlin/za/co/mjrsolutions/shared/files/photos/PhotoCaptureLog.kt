@@ -6,7 +6,11 @@ import com.google.gson.Gson
 import za.co.mjrsolutions.shared.audit.AuditFormat
 import za.co.mjrsolutions.shared.files.internal.Report
 
-/** Where a photo belongs, recorded at capture for apps that clear a test's links after sending it (vrugte). */
+/**
+ * Where a photo belongs, recorded at capture: for apps that clear a test's links after sending it
+ * (vrugte), and for hael's land photos, whose land can be gone from the tablet (report sent) before
+ * the copy runs. Stored as JSON, so the field names are the stored keys (consumer-rules.pro).
+ */
 class PhotoPlacement {
     @JvmField var reportNumber: String? = null
     @JvmField var reportServerId: String? = null
@@ -17,6 +21,8 @@ class PhotoPlacement {
     @JvmField var crop: String? = null
     @JvmField var testIndex: String? = null
     @JvmField var slot: Int = 0
+    /** A land's own photo rather than a test's: the folder under the land, as [za.co.mjrsolutions.shared.files.backup.LinkedPhoto.landPhoto]. */
+    @JvmField var landPhoto: String? = null
 }
 
 /**
