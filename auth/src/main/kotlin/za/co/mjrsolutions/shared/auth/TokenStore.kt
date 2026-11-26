@@ -19,14 +19,16 @@ internal object TokenStore {
     private var prefs: SharedPreferences? = null
 
     fun init(context: Context) {
-        val masterKey = MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC)
-        prefs = EncryptedSharedPreferences.create(
-            PREFS_NAME,
-            masterKey,
-            context.applicationContext,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
+        val appContext = context.applicationContext
+        prefs = EncryptedPrefs.open(appContext, PREFS_NAME) {
+            EncryptedSharedPreferences.create(
+                PREFS_NAME,
+                MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
+                appContext,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }
         cachedToken = prefs?.getString(KEY_TOKEN, null)
     }
 
